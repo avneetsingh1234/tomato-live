@@ -35,11 +35,19 @@ Every 150 ms a worker reads up to 20 due jobs. SQLite BEGIN IMMEDIATE obtains th
 
 At the 30-second boundary the accept predicate fails even before the worker marks the offer expired. A retry prefers previously untried riders by distance, then the least recently offered rider. With no candidates the job stays due for retry in one second. No synchronous request performs the search.
 
+## Route planning
+
+The worker inspects riders in the existing retry and distance order. It counts unexpired reservations alongside active orders inside the write transaction. A second order needs nearby restaurants and destinations. Once pickup starts the rider receives no new orders. Acceptance rechecks compatibility against accepted trips inside the assignment transaction. A conflict returns 409 and the offer can expire through the normal retry queue.
+
+For two READY orders the planner compares both pickup permutations and both delivery permutations, always collecting both meals before the first delivery. For each customer it subtracts the direct solo route length from the cumulative distance to that customer's stop. A candidate must meet the detour budget for both customers. For example, opposite drops 0.89 km either side of the same restaurant pass the 2 km destination test but the second customer incurs 1.78 km extra travel, exceeding 1.5 km.
+
+Only accepted trips appear in the rider itinerary. The shortest feasible itinerary wins, with smaller maximum detour breaking ties. The plan is advisory and recomputed from the latest position and remaining orders. After movement, if no compliant plan remains, show the shortest remaining route. Completed pickups disappear and cancelled or delivered orders leave the plan. Per-order lifecycle checks remain independent. The rider endpoint uses the last known location. Customer ETAs disappear when the rider is offline.
+
 ## Geographic and realtime costs
 
 The R*Tree narrows a bounding box before Haversine filtering within 5 km by default. A rider becomes ineligible after 60 seconds without a ping. At 100 riders one ping every five seconds averages 20 location writes/s. Storage for positions grows with riders, independent of ping history. For higher sustained write rates partition by city and move the hot location index to Redis GEO with explicit freshness checks. Keep final assignments and capacity checks transactional.
 
-Each SSE subscriber polls a snapshot every 500 ms and receives changed data plus a 10-second heartbeat snapshot. ETA uses 20 km/h straight-line travel via the restaurant plus two minutes for pickup, then direct travel after pickup. Stale positions suppress ETA. There is no ETA before assignment. Polling costs grow with connections. A transactional outbox and fan-out gateway would reduce repeat reads.
+Each SSE subscriber polls a snapshot every 500 ms and receives changed data plus a 10-second heartbeat snapshot. ETA uses 20 km/h straight-line travel along the recommended route plus two minutes per pending pickup. Stale positions suppress ETA. There is no ETA before assignment. Polling costs grow with connections. A transactional outbox and fan-out gateway would reduce repeat reads.
 
 ## Support and limits
 

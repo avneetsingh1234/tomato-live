@@ -35,7 +35,10 @@ public class Api {
   @Value("${WEBHOOK_SECRET}")
   String secret;
 
-  Api(JdbcTemplate db, SecretKeySpec key, ObjectMapper json) {
+  final Routes routes;
+
+  Api(JdbcTemplate db, SecretKeySpec key, ObjectMapper json, Routes routes) {
+    this.routes = routes;
     this.db = db;
     this.key = key;
     this.json = json;
@@ -285,6 +288,7 @@ and exists(select 1 from actors where id=? and seen>? and capacity>
         "Unavailable offer or rider");
     String oid =
         db.queryForObject("select order_id from offers where offer_id=?", String.class, offer);
+    check(routes.canAccept(rid, oid), CONFLICT, "Route no longer compatible");
     check(
         db.update(
                 "update orders set rider_id=?,changed=? where id=? and rider_id is null and"

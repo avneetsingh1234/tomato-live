@@ -15,8 +15,11 @@ public class Tracking {
   final Api api;
   final org.springframework.jdbc.core.JdbcTemplate db;
 
-  Tracking(Api api, org.springframework.jdbc.core.JdbcTemplate db) {
+  final Routes routes;
+
+  Tracking(Api api, Routes routes, org.springframework.jdbc.core.JdbcTemplate db) {
     this.api = api;
+    this.routes = routes;
     this.db = db;
   }
 
@@ -29,16 +32,20 @@ public class Tracking {
     boolean online = now() - num(r, "seen") < 60;
     o.put("online", online);
     if (online) {
-      double a = num(r, "lat"), b = num(r, "lng"), x = num(o, "lat"), y = num(o, "lng");
-      double seconds = km(a, b, x, y) * 180;
-      if (o.get("status").equals("READY")) {
-        var p = db.queryForMap("select lat,lng from actors where id=?", o.get("restaurant_id"));
-        double u = num(p, "lat"), v = num(p, "lng");
-        seconds = 120 + 180 * (km(a, b, u, v) + km(u, v, x, y));
-      }
-      o.put("eta_seconds", Math.max(1, (int) Math.ceil(seconds)));
+      var plan =
+          routes.active((String) o.get("rider_id"), new Routes.Point(num(r, "lat"), num(r, "lng")));
+      for (var stop : plan.stops())
+        if (stop.orderId().equals(oid) && stop.action().equals("DELIVER"))
+          o.put("eta_seconds", stop.etaSeconds());
     }
     return o;
+  }
+
+  @GetMapping("/riders/{rid}/route")
+  public Routes.Plan route(@PathVariable String rid) {
+    api.rider(rid);
+    var r = db.queryForMap("select lat,lng from actors where id=?", rid);
+    return routes.active(rid, new Routes.Point(num(r, "lat"), num(r, "lng")));
   }
 
   @GetMapping(value = "/orders/{oid}/track", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -76,7 +83,7 @@ public class Tracking {
   static boolean delayIntent(String text) {
     var words = new HashSet<>(Arrays.asList(text.toLowerCase(Locale.ROOT).split("[^a-z]+")));
     // Explicit delay words outrank the shared phrase "is my order".
-    if (!Collections.disjoint(words, Set.of("late","delay","delayed","overdue"))) return true;
+    if (!Collections.disjoint(words, Set.of("late", "delay", "delayed", "overdue"))) return true;
     String[] examples = {
       "where is my order",
       "track rider location",

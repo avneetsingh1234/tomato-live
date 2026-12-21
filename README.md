@@ -83,7 +83,7 @@ Set the following variables in the Java process environment, for example through
 | SUPPORT_AI_KEY | Provider credential supplied through a private environment variable |
 | SUPPORT_AI_TIMEOUT_MS | Optional total model budget, default 4000 ms, clamped to 100?8000 ms |
 
-Restart after changing settings. Omit the key to force local mode. Never point a configured credential at an untrusted endpoint. The provider receives a fixed intent question and sanitized tool observations. The application renders all customer-facing facts locally. See [Phase 2 report](PHASE2_REPORT.md) for Postman examples and verification limits.
+Restart after changing settings. Omit the key to force local mode. Never point a configured credential at an untrusted endpoint. The provider receives a fixed intent question and sanitized tool observations. The application renders all customer-facing facts locally.
 
 ## Verification
 
@@ -112,7 +112,15 @@ docker run -p 8080:8080 -e JWT_SECRET -e WEBHOOK_SECRET -e ENABLE_EVAL \
 
 Run one always-on replica. Preserve the volume on deploy. Disable proxy buffering for SSE, allow long connections, enable HTTPS and check /docs after redirects. Keep evaluation data isolated because anyone can mint test actors when enabled. No hosted service is provisioned by these files.
 
-Implemented core API, asynchronous dispatch, JWT roles, payments, tracking, grounded support with optional model-directed tools, simulator, race tests and support rate limiting. Riders can carry multiple orders. Route optimization, surge scoring, production onboarding and road-network ETA are future work. See [architecture](ARCHITECTURE.md).
+Implemented core API, asynchronous dispatch, JWT roles, payments, tracking, grounded support with optional model-directed tools, simulator, race tests and support rate limiting. Riders can batch two compatible orders. Surge scoring, production onboarding and road-network ETA are future work. See [architecture](ARCHITECTURE.md).
+
+## Try a two-order route in Postman
+
+Use an isolated evaluation database. Create one restaurant, one customer and one capacity-two rider near (12, 77). Place two orders with distinct keys and delivery points (12.004, 77) and (12.012, 77). Pay both and move each through ACCEPTED to READY. Keep the rider online and accept both offers before pickup.
+
+As the rider, request `GET /api/riders/{rid}/route`. The recommended stops contain two pickups followed by the nearer and farther deliveries. Each stop has order_id, action, location and eta_seconds. Customer tracking and support return only the requested order's ETA. Cancelling one READY order removes its stops immediately. Check the endpoint again after each pickup or delivery. Follow the recommended order for accurate estimates.
+
+The default limits are 1 km between pickups, 2 km between destinations and 1.5 km additional travel per order. Configure them using BATCH_PICKUP_KM, BATCH_DROPOFF_KM and BATCH_DETOUR_KM. A rider with capacity one stays single-order. Larger capacities are currently capped at two simultaneous orders. See [route planning](ARCHITECTURE.md#route-planning).
 
 ## AI usage log
 

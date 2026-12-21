@@ -17,7 +17,10 @@ public class Dispatch {
   @Value("${RADIUS_KM:5}")
   double radius;
 
-  Dispatch(JdbcTemplate db) {
+  final Routes routes;
+
+  Dispatch(JdbcTemplate db, Routes routes) {
+    this.routes = routes;
     this.db = db;
   }
 
@@ -42,19 +45,16 @@ public class Dispatch {
       offer(oid, t);
   }
 
-  record Candidate(String rider, double last, double distance) {}
+  record Candidate(String rider, double last, Routes.Point point, double distance) {}
 
   void offer(String oid, double t) {
     db.update(
         "update offers set state='expired' where order_id=? and state='open' and expires<=?",
         oid,
         t);
-    var p =
-        db.queryForMap(
-            "select lat,lng from actors where id=(select restaurant_id from orders where id=?)",
-            oid);
-    double a = num(p, "lat"),
-        b = num(p, "lng"),
+    var trip = routes.request(oid);
+    double a = trip.pickup().lat(),
+        b = trip.pickup().lng(),
         dy = radius / 110,
         dx = abs(a) + dy >= 90 ? 180 : dy / cos(toRadians(abs(a) + dy));
     if (abs(b) + dx >= 180) dx = 360;
@@ -81,11 +81,14 @@ and (select count(*) from orders where rider_id=r.id and status in ('READY','PIC
                     new Candidate(
                         (String) r.get("id"),
                         num(r, "tried"),
+                        new Routes.Point(num(r, "lat"), num(r, "lng")),
                         km(a, b, num(r, "lat"), num(r, "lng"))))
             .filter(c -> c.distance <= radius)
-            .min(
+            .sorted(
                 Comparator.comparingDouble(Candidate::last)
-                    .thenComparingDouble(Candidate::distance));
+                    .thenComparingDouble(Candidate::distance))
+            .filter(c -> routes.eligible(c.rider, c.point, trip, t))
+            .findFirst();
     double due = t + 1;
     if (best.isPresent()) {
       due = now() + 30;

@@ -111,7 +111,7 @@ class ApiIntegrationTest {
     var spec = expect(get("/v3/api-docs"), null, 200);
     assertTrue(spec.at("/security/0/jwt").isArray());
     var paths = spec.get("paths");
-    assertEquals(10, paths.size());
+    assertEquals(11, paths.size());
     paths.fields().forEachRemaining(entry -> entry.getValue().forEach(operation -> {
       boolean publicRoute = Set.of("/api/eval/actors","/api/payments/webhook").contains(entry.getKey());
       var security = operation.has("security") ? operation.get("security") : spec.get("security");
@@ -194,6 +194,73 @@ class ApiIntegrationTest {
 
   MockHttpServletRequestBuilder accept(String id) {
     return post("/api/riders/"+rid+"/offers/"+id+"/accept");
+  }
+
+  String readyAt(double lat) throws Exception {
+    orderBody = json.writeValueAsString(Map.of("restaurant_id",sid,"total",499,
+        "delivery",Map.of("lat",lat,"lng",77)));
+    return ready();
+  }
+
+  JsonNode stops() throws Exception {
+    return expect(get("/api/riders/"+rid+"/route"),rider,200).get("stops");
+  }
+
+  @Test
+  void concurrentBatchHasPrivateRouteSharedEtaAndIndependentCancellation() throws Exception {
+    db.update("update actors set capacity=2 where id=?",rid);
+    String far=readyAt(12.012), near=readyAt(12.004);
+    String a=offer(far), b=offer(near);
+    for (var result:race(()->send(accept(a),rider),()->send(accept(b),rider)))
+      assertEquals(200,result.code());
+    expect(get("/api/riders/"+rid+"/route"),customer,403);
+    var route=stops();
+    assertEquals(4,route.size());
+    assertEquals(near,route.at("/2/order_id").asText());
+    assertEquals(far,route.at("/3/order_id").asText());
+    for (int i=2;i<4;i++) {
+      String oid=route.get(i).get("order_id").asText();
+      var support=expect(ask(oid,"Where is my order?"),customer,200);
+      assertEquals(route.get(i).get("eta_seconds"),support.at("/order/eta_seconds"));
+      assertFalse(support.toString().contains(oid.equals(near)?far:near));
+    }
+    expect(status(near,"CANCELLED"),shop,200);
+    assertEquals(2,stops().size());
+    assertEquals(far,stops().at("/1/order_id").asText());
+    assertTrue(stops().at("/1/eta_seconds").asInt()<route.at("/3/eta_seconds").asInt());
+    expect(status(far,"PICKED_UP"),rider,200);
+    assertEquals(1,stops().size());
+    expect(status(far,"DELIVERED"),rider,200);
+    assertEquals(0,stops().size());
+  }
+
+  @Test
+  void incompatibleReservationSkipsNearestRider() throws Exception {
+    db.update("update actors set capacity=2 where id=?",rid);
+    String first=readyAt(12.03);
+    assertNotNull(offer(first));
+    db.update("insert into actors(id,role,capacity,lat,lng,seen) values('other','rider',2,12.01,77,?)",Tomato.now());
+    String second=readyAt(11.97);
+    assertEquals("other",db.queryForObject("select rider_id from offers where offer_id=?",String.class,offer(second)));
+  }
+
+  @Test
+  void nearbyOppositeDropsExceedDetourBudget() throws Exception {
+    db.update("update actors set capacity=2 where id=?",rid);
+    readyAt(12.008);
+    String other=readyAt(11.992);
+    assertEquals(0,db.queryForObject("select count(*) from offers where order_id=?",Integer.class,other));
+  }
+
+  @Test
+  void pickupBeforeSecondAcceptanceInvalidatesBatch() throws Exception {
+    db.update("update actors set capacity=2 where id=?",rid);
+    String first=readyAt(12.01), second=readyAt(12.012);
+    expect(accept(offer(first)),rider,200);
+    expect(status(first,"PICKED_UP"),rider,200);
+    expect(accept(offer(second)),rider,409);
+    assertEquals(1,stops().size());
+    assertEquals(first,stops().at("/0/order_id").asText());
   }
 
   @Test
