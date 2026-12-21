@@ -1,0 +1,31 @@
+# Maven
+target/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# SQLite databases
+*.db*
+*.sqlite*
+
+# IntelliJ
+.idea/
+*.iml
+
+# Python
+__pycache__/
+.ruff_cache/
+
+# Logs
+*.log
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# Internal development reports
+AUDIT_REPORT.md
+PHASE*_REPORT.md
+SUBMISSION.md

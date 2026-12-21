@@ -1,0 +1,119 @@
+# Tomato Live
+
+Spring Boot 3.5.7 • Java 21 • Spring Security • SQLite WAL + R*Tree • Server-Sent Events
+
+## Run locally
+
+### Windows PowerShell
+
+With JDK 21, Maven 3.8.9 and Python 3.10+, run from the project root.
+
+```powershell
+mvn clean package
+python local.py --test --timeout
+python local.py 300
+```
+
+The first Python command tests offer expiry and exits. The second runs 300 orders with 100 riders and leaves [Swagger](http://localhost:8080/docs) available. Use `python local.py` for an empty server. Stop it with Ctrl+C before rebuilding. Each launch uses a fresh ignored SQLite file named `local-*.db` and new process-only keys, so old tokens expire on restart. The launcher enables evaluation on IPv4 loopback only. Use only for local testing. Set PORT to change the port.
+
+### Unix shell
+
+Use JDK 21, Maven 3.8.9 or newer, OpenSSL and a writable working directory. Run these commands in one shell. Keep the same secrets across restarts if you want existing tokens to remain valid.
+
+```sh
+export JWT_SECRET=$(openssl rand -hex 32)
+export WEBHOOK_SECRET=$(openssl rand -hex 32)
+export ENABLE_EVAL=true
+mvn clean package
+java -jar target/tomato-1.0.jar &
+```
+
+Open [Swagger UI](http://localhost:8080/docs). The schema is at /v3/api-docs. For evaluation replace WEBHOOK_SECRET with the exact value in the brief through the hosting provider’s secret settings. Never commit .env. Spring reads environment variables directly. [.env.example](.env.example) lists the settings.
+
+## Test logins
+
+```sh
+curl -s http://localhost:8080/api/eval/actors -H 'Content-Type: application/json' \
+  -d '{"riders":2,"restaurants":1,"customers":1,"near":{"lat":12.97,"lng":77.59},"rider_capacity":2}'
+```
+
+Use each returned token in Swagger Authorize or send `Authorization: Bearer <token>`. Tokens last 24 hours. The public evaluation hook starts riders online at the supplied point. It defaults to disabled. Admin access requires a trusted HS256 token signed with JWT_SECRET with sub, role=admin and exp (Unix seconds). Admins can inspect orders and override actor ownership within the state machine. There is no public admin issuer.
+
+## Request validation and authentication
+
+Send an HS256 bearer token with a nonblank `sub`, a string `role` of `customer`, `restaurant`, `rider` or `admin`, and an `exp` strictly later than the current time. Expired tokens receive 401 even during the usual clock tolerance. Keep clocks synchronized. A valid token can still receive 403 for an unauthorized operation.
+
+Swagger applies bearer security to eight operations. The two exceptions are actor creation (requires ENABLE_EVAL) and the payment webhook (requires X-Signature). For payment, send `X-Signature: t=<unix_seconds>,v1=<hex_digest>`. Compute HMAC-SHA256 with WEBHOOK_SECRET over the ASCII timestamp, one period and the exact body bytes. Preserve whitespace. The timestamp must be within 300 seconds of server time.
+
+Order `total` and its existing alias `amount` accept JSON integers from 1 through 9223372036854775807. A quoted number, decimal, exponent, zero, negative or out-of-range value returns HTTP 400. Use integer minor units. For example, send 499 for 4.99 in a currency with two decimal places.
+
+The top-level `error` remains a string. Validation failures can also include a `fields` object keyed by JSON field or header name. For example, a fractional total returns
+
+```json
+{"error":"Invalid request","fields":{"total":"Use a positive integer in minor currency units"}}
+```
+
+## API walkthrough
+
+All paths below start with /api. Send JSON. Errors use {"error":"message"}. Invalid input returns 400, authentication failures 401, authorization failures 403, missing records 404, conflicts 409 and support throttling 429.
+
+1. As customer POST /orders with header Idempotency-Key and body `{"restaurant_id":"<id>","total":499,"delivery":{"lat":12.98,"lng":77.61}}`. Use positive integer minor currency units. Delivery defaults to the customer's seed coordinates. A repeated key returns the same order. Changing the payload returns 409.
+2. POST /payments/webhook without JWT. Send `{"id":"evt-1","type":"payment.succeeded","data":{"order_id":"<id>","amount":499}}`. Sign the exact request bytes with X-Signature as specified in the brief. See sign() in simulate.py. Only the matching amount marks the order paid. Duplicate events return 409. Restaurant acceptance remains explicit.
+3. As restaurant POST /orders/{id}/status with `{"status":"ACCEPTED"}`, then READY. Customers may cancel PLACED orders. Restaurants may cancel before pickup using CANCELLED. Refund processing is outside this mock.
+4. As rider POST /riders/{id}/location with `{"lat":12.97,"lng":77.59}` every five seconds. GET /riders/{id}/offers and POST /riders/{id}/offers/{offerId}/accept with an empty body. The assigned rider posts PICKED_UP then DELIVERED on the order status endpoint.
+5. GET /orders/{id} for the current record. As customer use `curl -N -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/orders/$ID/track`. Each SSE data frame is a full snapshot. Reconnect after disconnect. A terminal snapshot ends the stream.
+6. As customer or admin POST /support/ask with `{"order_id":"<id>","question":"Why is my order late?"}` or ask "Where is my order?". The alias `message` remains valid. The limit is 30 questions per subject per calendar minute.
+
+## Grounded customer support
+
+The application works with no AI provider. It uses real SQLite data, the tracking ETA calculation and a deterministic response renderer. The original `answer`, `order`, `delay_reason` and `tools` fields remain. `delay_reason` retains existing workflow labels such as AWAITING_PICKUP. Operations should consume `delay_classification` for the nine documented codes. See [thresholds and tool boundaries](ARCHITECTURE.md#support-and-limits).
+
+- `response_mode` is `llm` only after a validated model tool exchange. Otherwise it is `fallback`.
+- `tools` records local reads. `model_tools` lists the subset requested by an accepted plan in call order. An unsuccessful plan has no accepted calls.
+- `timeline` contains recorded event names and Unix timestamps in seconds. Orders created before this version may have incomplete or empty histories. Status and ETA describe the snapshot taken before the provider call.
+
+### Optional provider
+
+Set the following variables in the Java process environment, for example through a private IntelliJ run configuration. Spring does not automatically load .env. Keep credentials out of source, command-line arguments and shared run configurations.
+
+| Variable | Value |
+|---|---|
+| SUPPORT_AI_URL | Full trusted HTTPS Chat Completions URL including the path, e.g. `https://provider.example/v1/chat/completions`. Plain HTTP is restricted to loopback. |
+| SUPPORT_AI_MODEL | A model identifier with function calling and required, auto and none tool choice support |
+| SUPPORT_AI_KEY | Provider credential supplied through a private environment variable |
+| SUPPORT_AI_TIMEOUT_MS | Optional total model budget, default 4000 ms, clamped to 100?8000 ms |
+
+Restart after changing settings. Omit the key to force local mode. Never point a configured credential at an untrusted endpoint. The provider receives a fixed intent question and sanitized tool observations. The application renders all customer-facing facts locally. See [Phase 2 report](PHASE2_REPORT.md) for Postman examples and verification limits.
+
+## Verification
+
+Use a fresh database for each independent test. Run the Python 3.10+ standard-library client in the shell with the same WEBHOOK_SECRET. Override BASE for another host.
+
+```sh
+mvn test
+python3 simulate.py --test
+python3 simulate.py --test --timeout
+python3 simulate.py
+python3 simulate.py 300
+```
+
+Run `mvn verify` to execute JUnit and package the server. Stop any running instance using the target JAR before packaging on Windows. The tests supply their own local credentials and separate databases. MockMvc covers strict amounts, token claims, OpenAPI security, all 36 state pairs, cancellation permissions, idempotency, signed payment races, simultaneous offer acceptance, cancellation versus acceptance, capacity, expiry and stale locations. A restart test closes Spring Boot, advances stored deadlines while offline and reopens the same database to verify scheduled reassignment.
+
+JUnit races 16 worker invocations against a capacity-two rider, an offline rider and a distant rider. HTTP tests cover concurrent creates and accepts, invalid signatures, replay, access control, payment gating, support, live ETA and lifecycle changes. The timeout option waits for reassignment. The simulator creates 200 orders by default, moves 100 riders and verifies every order is delivered once.
+
+## Deployment and scope
+
+After mvn package, build with `docker build -f Dockerfile.runtime -t tomato-live .`. The larger multi-stage Dockerfile can build directly from source with `docker build -t tomato-live .`. Supply secrets via the environment and mount a persistent volume writable by UID 10001.
+
+```sh
+docker run -p 8080:8080 -e JWT_SECRET -e WEBHOOK_SECRET -e ENABLE_EVAL \
+  -v tomato-data:/data tomato-live
+```
+
+Run one always-on replica. Preserve the volume on deploy. Disable proxy buffering for SSE, allow long connections, enable HTTPS and check /docs after redirects. Keep evaluation data isolated because anyone can mint test actors when enabled. No hosted service is provisioned by these files.
+
+Implemented core API, asynchronous dispatch, JWT roles, payments, tracking, grounded support with optional model-directed tools, simulator, race tests and support rate limiting. Riders can carry multiple orders. Route optimization, surge scoring, production onboarding and road-network ETA are future work. See [architecture](ARCHITECTURE.md).
+
+## AI usage log
+
+OpenAI Codex generated the Spring Boot implementation, tests, simulator and documentation, ran the local checks and corrected issues found during verification. Review the code and disclose assistance according to the competition rules.

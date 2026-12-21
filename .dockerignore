@@ -1,0 +1,7 @@
+*
+!pom.xml
+!src/
+!src/**
+
+!target/
+!target/tomato-1.0.jar
