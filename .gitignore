@@ -25,7 +25,3 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
-# Internal development reports
-AUDIT_REPORT.md
-PHASE*_REPORT.md
-SUBMISSION.md
