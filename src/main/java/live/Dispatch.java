@@ -19,7 +19,10 @@ public class Dispatch {
 
   final Routes routes;
 
-  Dispatch(JdbcTemplate db, Routes routes) {
+  final SurgeQueue queue;
+
+  Dispatch(JdbcTemplate db, Routes routes, SurgeQueue queue) {
+    this.queue = queue;
     this.routes = routes;
     this.db = db;
   }
@@ -39,10 +42,7 @@ public class Dispatch {
   @Transactional
   public void tick() {
     double t = now();
-    for (String oid :
-        db.queryForList(
-            "select order_id from jobs where due<=? order by due limit 20", String.class, t))
-      offer(oid, t);
+    for (String oid : queue.next(t)) offer(oid, now());
   }
 
   record Candidate(String rider, double last, Routes.Point point, double distance) {}

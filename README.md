@@ -112,7 +112,19 @@ docker run -p 8080:8080 -e JWT_SECRET -e WEBHOOK_SECRET -e ENABLE_EVAL \
 
 Run one always-on replica. Preserve the volume on deploy. Disable proxy buffering for SSE, allow long connections, enable HTTPS and check /docs after redirects. Keep evaluation data isolated because anyone can mint test actors when enabled. No hosted service is provisioned by these files.
 
-Implemented core API, asynchronous dispatch, JWT roles, payments, tracking, grounded support with optional model-directed tools, simulator, race tests and support rate limiting. Riders can batch two compatible orders. Surge scoring, production onboarding and road-network ETA are future work. See [architecture](ARCHITECTURE.md).
+Implemented core API, asynchronous dispatch, JWT roles, payments, tracking, grounded support with optional model-directed tools, simulator, race tests and support rate limiting. Riders can batch two compatible orders. Dispatch prioritizes areas with more waiting orders than available slots. Production onboarding and road-network ETA are future work. See [architecture](ARCHITECTURE.md).
+
+## Surge-aware dispatch
+
+When pickups compete for riders, the worker gives a bounded head start to orders in areas with a shortage of rider slots. The nearest eligible rider search still crosses zone boundaries. No price or API changes are required.
+
+- `SURGE_CELL_DEGREES=0.02` sets the latitude and longitude grid spacing. Allowed range is 0.0001 to 180 degrees.
+- `SURGE_MAX_BOOST_SECONDS=10` caps the head start. Allowed range is 0 to 60 seconds. Set zero to restore due-time scheduling. Restart after changing settings.
+- Run `mvn -Dtest=SurgeQueueTest test` to reproduce the two-zone scenario, capacity checks and backlog fairness tests. Run `mvn verify` for the entire suite.
+
+Run `python local.py 300 --surge` with the default settings for a two-zone HTTP simulation. It sends 240 orders to the neighboring pickup cell and 60 to the cell where the 100 riders start. The client checks for missing or duplicate deliveries. Stop the server with Ctrl+C after the run.
+
+In the two-zone test, one rider near the boundary can reach both restaurants. The quiet area has a three-second-old order and one local slot. The busy area has two waiting orders aged two seconds and one second, with no local slots. Due-time scheduling selects the quiet order first. With surge enabled, the older busy order receives the offer. See [queue scheduling](ARCHITECTURE.md#surge-scheduling).
 
 ## Try a two-order route in Postman
 

@@ -1,4 +1,5 @@
   CREATE TABLE IF NOT EXISTS actors(k INTEGER PRIMARY KEY,id TEXT UNIQUE,role TEXT,capacity INTEGER,lat REAL,lng REAL,seen REAL)@@
+  CREATE INDEX IF NOT EXISTS active_riders ON actors(role,seen)@@
   CREATE VIRTUAL TABLE IF NOT EXISTS geo USING rtree(k,x1,x2,y1,y2)@@
   CREATE TRIGGER IF NOT EXISTS moved AFTER UPDATE OF seen ON actors WHEN new.role='rider'
   BEGIN INSERT OR REPLACE INTO geo VALUES(new.k,new.lng,new.lng,new.lat,new.lat); END@@

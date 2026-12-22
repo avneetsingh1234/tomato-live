@@ -31,9 +31,20 @@ flowchart LR
 
 ## Contention and expiry
 
-Every 150 ms a worker reads up to 20 due jobs. SQLite BEGIN IMMEDIATE obtains the writer lock before reading candidates. This serializes conflicting writes, including simultaneous worker calls. WAL keeps ordinary readers available. Each offer reserves a slot. The candidate query counts active deliveries plus unexpired reservations. The accept transaction checks rider, freshness, capacity, deadline and offer state, then conditionally assigns an unassigned READY order and removes the job. Any failure rolls back all effects. Delivery or cancellation releases capacity.
+Every 150 ms a worker considers the first 100 due jobs and processes up to 20. SQLite BEGIN IMMEDIATE obtains the writer lock before reading candidates. This serializes conflicting writes, including simultaneous worker calls. WAL keeps ordinary readers available. Each offer reserves a slot. The candidate query counts active deliveries plus unexpired reservations. The accept transaction checks rider, freshness, capacity, deadline and offer state, then conditionally assigns an unassigned READY order and removes the job. Any failure rolls back all effects. Delivery or cancellation releases capacity.
 
 At the 30-second boundary the accept predicate fails even before the worker marks the offer expired. A retry prefers previously untried riders by distance, then the least recently offered rider. With no candidates the job stays due for retry in one second. No synchronous request performs the search.
+
+## Surge scheduling
+
+SurgeQueue ranks orders inside the existing SQLite worker transaction. The candidate window is ordered by due time and queue row ID. No job can run early. The worker skips zone aggregation when all candidates share a zone. Otherwise it computes one snapshot for the tick.
+
+1. Assign restaurant pickups and last rider positions to cells using floor(latitude / spacing) and floor(longitude / spacing). At 0.02 degrees the north-south span is about 2.2 km. East-west span varies by latitude.
+2. Demand D counts queued orders in that pickup cell, including retries on backoff and excluding orders with live reservations. Supply S sums available slots for riders seen within 60 seconds. Subtract assigned READY orders and unexpired reservations from the lesser of two and configured capacity. A rider already carrying a PICKED_UP order contributes zero slots.
+3. Compute the credit in seconds as `maxBoost * max(0, D - S) / (D + 1)`. Subtract credit from the READY timestamp. Earlier adjusted timestamps win, with due time and order ID as tie breakers. For D=2 and S=0, the default credit is 6.67 seconds. A gap above ten seconds cannot be reversed by the default credit within the ranked window.
+4. Take the first 16 ranked jobs, include the four earliest due jobs, then fill remaining space up to 20 in ranked order without duplicates. This keeps retry attempts moving under overload. A successful match still requires a compatible rider. Setting the boost to zero bypasses ranking entirely.
+
+The pressure estimate ignores cross-cell travel and exact route compatibility. Existing distance, freshness, capacity and pairing checks run on each actual match, including reservations made earlier in the same tick. Supply and demand aggregates scan online riders and queued jobs during multi-zone ticks. Large deployments should measure writer lock time before scaling these scans.
 
 ## Route planning
 

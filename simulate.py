@@ -48,12 +48,12 @@ def status(oid, actor, value, code=200):
     return call(f"orders/{oid}/status", actor, {"status": value}, expected=(code,))
 
 
-def create(key):
+def create(key, restaurant=None):
     return call(
         "orders",
         customer,
         dict(
-            restaurant_id=shop["id"],
+            restaurant_id=(restaurant or shop)["id"],
             total=499,
             delivery=dict(lat=12.98, lng=near["lng"] + 0.02),
         ),
@@ -61,8 +61,9 @@ def create(key):
     )["id"]
 
 
-def ready(key, test=False):
-    oid = create(key)
+def ready(key, test=False, restaurant=None):
+    restaurant = restaurant or shop
+    oid = create(key, restaurant)
     event = dict(
         id=str(uuid.uuid4()),
         type="payment.succeeded",
@@ -71,7 +72,7 @@ def ready(key, test=False):
     path = "payments/webhook"
     if test:
         assert create(key) == oid
-        status(oid, shop, "ACCEPTED", 409)
+        status(oid, restaurant, "ACCEPTED", 409)
         call(
             path,
             body=event,
@@ -91,7 +92,7 @@ def ready(key, test=False):
     if test:
         call(path, body=event, headers=sign(event), expected=(409,))
     for state in ("ACCEPTED", "READY"):
-        status(oid, shop, state)
+        status(oid, restaurant, state)
     return oid
 
 
@@ -156,7 +157,7 @@ def smoke():
     print("HTTP, payments, race, support and SSE checks passed")
 
 
-def simulate(n):
+def simulate(n, surge=False):
     until = time.monotonic() + 120
     stop = threading.Event()
 
@@ -184,11 +185,24 @@ def simulate(n):
                 status(order["id"], r, stage)
         return [o["id"] for o in orders]
 
+    busy = shop
+    if surge:
+        busy = call(
+            "eval/actors",
+            body=dict(customers=0, restaurants=1, riders=0, rider_capacity=2,
+                      near=dict(lat=12.99, lng=near["lng"])),
+        )["restaurants"][0]
+        print(f"Two zones: {n - n // 5} orders at the busy pickup, {n // 5} near riders")
+
+    def place(i):
+        restaurant = shop if i % 5 == 4 else busy
+        return ready(str(uuid.uuid4()), restaurant=restaurant)
+
     start = time.monotonic()
     with ThreadPoolExecutor(20) as pool:
         movement = pool.submit(move)
         try:
-            pending = set(pool.map(ready, [str(uuid.uuid4()) for _ in range(n)]))
+            pending = set(pool.map(place, range(n)))
             assert len(pending) == n
             while pending and time.monotonic() < until:
                 for batch in pool.map(collect, riders):
@@ -208,4 +222,4 @@ if __name__ == "__main__":
     if test:
         smoke()
     else:
-        simulate(int(sys.argv[1]) if len(sys.argv) > 1 else 200)
+        simulate(int(sys.argv[1]) if len(sys.argv) > 1 else 200, "--surge" in sys.argv)
