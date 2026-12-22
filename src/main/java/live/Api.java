@@ -57,6 +57,7 @@ public class Api {
           Integer riderCapacity) {}
 
   @io.swagger.v3.oas.annotations.security.SecurityRequirements
+  @Limited(RateLimits.Action.EVAL)
   @PostMapping("/eval/actors")
   @Transactional(rollbackFor = Exception.class)
   public Object actors(@Valid @RequestBody Seed s) throws Exception {
@@ -139,6 +140,7 @@ public class Api {
     return o;
   }
 
+  @Limited(RateLimits.Action.ORDER)
   @PostMapping("/orders")
   @Transactional
   public Object create(
@@ -238,6 +240,7 @@ public class Api {
     allow(role("rider") && rid.equals(user().getSubject()));
   }
 
+  @Limited(RateLimits.Action.LOCATION)
   @PostMapping("/riders/{rid}/location")
   public Object ping(@PathVariable String rid, @Valid @RequestBody Point p) {
     rider(rid);
@@ -265,6 +268,7 @@ public class Api {
             now()));
   }
 
+  @Limited(RateLimits.Action.ACCEPT)
   @PostMapping("/riders/{rid}/offers/{offer}/accept")
   @Transactional
   public Object accept(@PathVariable String rid, @PathVariable String offer) {

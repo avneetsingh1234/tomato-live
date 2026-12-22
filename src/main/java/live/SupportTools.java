@@ -10,7 +10,6 @@ import org.springframework.transaction.annotation.Transactional;
 class SupportAccess {
   private final Tracking tracking;
   private final JdbcTemplate db;
-  private final SupportLimits limits = new SupportLimits();
 
   SupportAccess(Tracking tracking, JdbcTemplate db) {
     this.tracking = tracking;
@@ -22,7 +21,6 @@ class SupportAccess {
     var api = tracking.api;
     var order = api.order(id);
     Tomato.allow(Tomato.role("customer") && api.owns(order, "customer_id"));
-    limits.consume(Tomato.user().getSubject());
     var snapshot = tracking.lookupOrder(id);
     var timeline = db.queryForList(
         "select event,occurred from order_events where order_id=? order by seq", id);

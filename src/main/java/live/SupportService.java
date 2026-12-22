@@ -20,6 +20,7 @@ class SupportController {
       @NotBlank @Size(max = 500) @com.fasterxml.jackson.annotation.JsonAlias("message")
           String question) {}
 
+  @Limited(RateLimits.Action.SUPPORT)
   @PostMapping("/ask")
   public Object ask(@Valid @RequestBody Ask request) {
     return service.ask(request.orderId(), request.question());

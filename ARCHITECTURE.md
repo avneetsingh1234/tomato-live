@@ -60,9 +60,19 @@ The R*Tree narrows a bounding box before Haversine filtering within 5 km by defa
 
 Each SSE subscriber polls a snapshot every 500 ms and receives changed data plus a 10-second heartbeat snapshot. ETA uses 20 km/h straight-line travel along the recommended route plus two minutes per pending pickup. Stale positions suppress ETA. There is no ETA before assignment. Polling costs grow with connections. A transactional outbox and fan-out gateway would reduce repeat reads.
 
+## Request rate limits
+
+Spring Security authenticates protected routes before the MVC interceptor reads the validated JWT subject. The interceptor checks annotated controller methods before request body binding, controller transactions or AI work. All offer IDs share the caller's acceptance quota. Evaluation uses the servlet remote address. The application does not parse client-supplied forwarding headers. Behind a reverse proxy, clients may share an IP quota. Only enable forwarded address handling when a trusted proxy strips untrusted headers and controls access to the origin.
+
+Each action has a separate synchronized pool. Monotonic elapsed time determines replenishment, so a wall clock adjustment cannot refill a bucket. The debit and refill share one lock per action. Database and network calls happen outside this lock. For insufficient tokens, Retry-After rounds the wait for one token up to a whole second.
+
+Each pool keeps callers ordered by last successful debit. After 60 seconds without a debit, even an empty bucket has refilled. The next request removes such entries from the front. At the key cap, new callers receive 429 with the time to the next expected expiry. Existing active buckets retain their balances. The cap bounds memory while potentially delaying new callers during heavy traffic.
+
+This implementation targets the single-instance SQLite deployment. Multiple instances would grant independent bursts. Use a shared atomic limiter or a gateway when scaling out. Only the five documented operations have quotas. Payment callbacks, SSE and order lifecycle updates use their existing controls.
+
 ## Support and limits
 
-Spring Security validates bearer tokens before the request reaches SupportController. SupportService asks SupportAccess for one authorized snapshot. A customer must own the order. Admins retain the documented override. The existing per-process quota permits 30 requests per subject per calendar minute. The read transaction ends before provider I/O. SQLite triggers append order_events in the same transaction as creation, payment, assignment or a status transition. Event sequence numbers preserve write order even if timestamps tie. The additive table uses a cascading foreign key and an order/sequence index. No backfill is attempted.
+Spring Security validates bearer tokens before the request reaches SupportController. SupportService asks SupportAccess for one authorized snapshot. A customer must own the order. Admins retain the documented override. The read transaction ends before provider I/O. SQLite triggers append order_events in the same transaction as creation, payment, assignment or a status transition. Event sequence numbers preserve write order even if timestamps tie. The additive table uses a cascading foreign key and an order/sequence index. No backfill is attempted.
 
 SupportTools can read only the bound snapshot. The five functions accept empty JSON objects. getOrderStatus reads the current state. getRiderLocation returns the last rider observation, calculateETA shares the SSE snapshot calculation, classifyDelayReason applies the following rules, and getOrderTimeline reads committed events. The model sees location freshness and event labels instead of coordinates or timestamps. An offline rider has no current ETA. No historical route or movement is inferred.
 

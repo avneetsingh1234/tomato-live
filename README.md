@@ -55,14 +55,14 @@ The top-level `error` remains a string. Validation failures can also include a `
 
 ## API walkthrough
 
-All paths below start with /api. Send JSON. Errors use {"error":"message"}. Invalid input returns 400, authentication failures 401, authorization failures 403, missing records 404, conflicts 409 and support throttling 429.
+All paths below start with /api. Send JSON. Errors use {"error":"message"}. Invalid input returns 400, authentication failures 401, authorization failures 403, missing records 404, conflicts 409 and rate limiting 429.
 
 1. As customer POST /orders with header Idempotency-Key and body `{"restaurant_id":"<id>","total":499,"delivery":{"lat":12.98,"lng":77.61}}`. Use positive integer minor currency units. Delivery defaults to the customer's seed coordinates. A repeated key returns the same order. Changing the payload returns 409.
 2. POST /payments/webhook without JWT. Send `{"id":"evt-1","type":"payment.succeeded","data":{"order_id":"<id>","amount":499}}`. Sign the exact request bytes with X-Signature as specified in the brief. See sign() in simulate.py. Only the matching amount marks the order paid. Duplicate events return 409. Restaurant acceptance remains explicit.
 3. As restaurant POST /orders/{id}/status with `{"status":"ACCEPTED"}`, then READY. Customers may cancel PLACED orders. Restaurants may cancel before pickup using CANCELLED. Refund processing is outside this mock.
 4. As rider POST /riders/{id}/location with `{"lat":12.97,"lng":77.59}` every five seconds. GET /riders/{id}/offers and POST /riders/{id}/offers/{offerId}/accept with an empty body. The assigned rider posts PICKED_UP then DELIVERED on the order status endpoint.
 5. GET /orders/{id} for the current record. As customer use `curl -N -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/orders/$ID/track`. Each SSE data frame is a full snapshot. Reconnect after disconnect. A terminal snapshot ends the stream.
-6. As customer or admin POST /support/ask with `{"order_id":"<id>","question":"Why is my order late?"}` or ask "Where is my order?". The alias `message` remains valid. The limit is 30 questions per subject per calendar minute.
+6. As customer or admin POST /support/ask with `{"order_id":"<id>","question":"Why is my order late?"}` or ask "Where is my order?". The alias `message` remains valid.
 
 ## Grounded customer support
 
@@ -112,7 +112,32 @@ docker run -p 8080:8080 -e JWT_SECRET -e WEBHOOK_SECRET -e ENABLE_EVAL \
 
 Run one always-on replica. Preserve the volume on deploy. Disable proxy buffering for SSE, allow long connections, enable HTTPS and check /docs after redirects. Keep evaluation data isolated because anyone can mint test actors when enabled. No hosted service is provisioned by these files.
 
-Implemented core API, asynchronous dispatch, JWT roles, payments, tracking, grounded support with optional model-directed tools, simulator, race tests and support rate limiting. Riders can batch two compatible orders. Dispatch prioritizes areas with more waiting orders than available slots. Production onboarding and road-network ETA are future work. See [architecture](ARCHITECTURE.md).
+Implemented core API, asynchronous dispatch, JWT roles, payments, tracking, grounded support with optional model-directed tools, simulator, race tests and configurable rate limiting. Riders can batch two compatible orders. Dispatch prioritizes areas with more waiting orders than available slots. Production onboarding and road-network ETA are future work. See [architecture](ARCHITECTURE.md).
+
+## Rate limits
+
+Each endpoint starts with a full token bucket for each caller. One request spends one token. Tokens return continuously up to the burst size shown below. A rate of 30 allows a burst of 30 requests and restores one token every two seconds. These are refill rates, not strict rolling-window counts.
+
+| POST operation | Environment setting | Tokens per minute and burst | Caller |
+|---|---|---:|---|
+| Create order | RATE_ORDER_PER_MINUTE | 360 | JWT subject |
+| Rider location | RATE_LOCATION_PER_MINUTE | 30 | JWT subject |
+| Accept offer | RATE_ACCEPT_PER_MINUTE | 60 | JWT subject |
+| Support question | RATE_SUPPORT_PER_MINUTE | 30 | JWT subject |
+| Create evaluation actors | RATE_EVAL_PER_MINUTE | 60 | Remote IP |
+
+The defaults allow a 300-order burst by one customer and 12 location updates per minute per rider. Validation failures and repeated idempotency keys consume quota. When throttled, wait the number of seconds in the `Retry-After` header before retrying. Keep the original idempotency key for order retries. A throttled request returns HTTP 429 and `{"error":"Rate limit exceeded"}`. Payment webhooks retain their signature and replay checks independently.
+
+Use `mvn -Dtest=RateLimitsTest test` to check enforcement and refill. To try it in Postman, run the following in PowerShell with the packaged server stopped.
+
+```powershell
+$env:RATE_EVAL_PER_MINUTE = "1"
+python local.py
+```
+
+Send the evaluation actor request twice within a minute from the same client. Expect 200 then 429. Stop the server with Ctrl+C and run `Remove-Item Env:RATE_EVAL_PER_MINUTE` before normal tests. This setting would otherwise throttle the second seed request in the surge simulation.
+
+All settings accept integers from 1 to 1,000,000. RATE_MAX_KEYS defaults to 10,000 callers per operation per instance. Quotas reset on restart. See [deployment limits](ARCHITECTURE.md#request-rate-limits) for proxy and scaling details.
 
 ## Surge-aware dispatch
 
