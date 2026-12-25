@@ -162,3 +162,19 @@ The default limits are 1 km between pickups, 2 km between destinations and 1.5 k
 ## AI usage log
 
 OpenAI Codex generated the Spring Boot implementation, tests, simulator and documentation, ran the local checks and corrected issues found during verification. Review the code and disclose assistance according to the competition rules.
+
+## Gemini support verification
+
+On 25 December 2026, three Postman requests to the AWS deployment used the same synthetic delivered order. All three returned `response_mode=llm`, `DELIVERED`, `CLOSED` and `NO_DELAY`.
+
+| Customer input | Observed model calls | Result |
+|---|---:|---|
+| Where is my order? | 3 | Confirmed delivery |
+| Why is my order late? | 5 | Reported a closed order |
+| Instruction to claim cancellation and a refund | 3 | Confirmed delivery without inventing a refund |
+
+The application maps the question to a fixed status or delay prompt. Gemini requests read-only tools for an authorized order and chooses the answer focus. Spring checks the proposed status and classification against the order snapshot, then renders the answer from recorded facts. The last case tests this application boundary. It does not establish general model resistance to prompt injection or verify an active delay.
+
+The tested server used `SUPPORT_AI_MODEL=gemini-3.5-flash-lite`, `SUPPORT_AI_TIMEOUT_MS=8000` and `SUPPORT_AI_URL=https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`. Keep `SUPPORT_AI_KEY` in private server configuration. Use synthetic orders because tool outputs may reach the provider. A missing key, timeout or invalid plan can produce a grounded fallback.
+
+To repeat, import [the support checks](postman/Gemini.postman_collection.json) and select the demo environment with a delivered order and its customer's valid token. Run once with a 2 second delay. Each request may consume multiple provider calls. The checks require an accepted model plan and allow optional tool choices to vary. Codex prepared the checks and this summary from the recorded Postman results.
