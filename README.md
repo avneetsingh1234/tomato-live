@@ -2,6 +2,32 @@
 
 Spring Boot 3.5.7 • Java 21 • Spring Security • SQLite WAL + R*Tree • Server-Sent Events
 
+## Feature status
+
+[Live API docs](https://tomato-live-avneet.duckdns.org/docs) · [Postman walkthrough](postman/README.md) · [Architecture](ARCHITECTURE.md) · [Environment template](.env.example)
+
+| Area | Implementation and verification |
+|---|---|
+| M1–M2 | JWT roles, validation, order transitions and idempotent creation. ApiIntegrationTest covers ownership, state pairs and concurrent retries. |
+| M3–M4 | SQLite R*Tree, 60-second offline cutoff, queued dispatch and 30-second offers. Tests cover parallel reservations, acceptance races and recovery. |
+| M5 | Customer SSE tracking. A manual run showed the rider returning online, ETA falling from 80 to 14 seconds and the stream closing after delivery. |
+| M6 | Signed mock payments. Tests cover forgery, replay and payment gating. |
+| M7 | Read-only support tools with validated model plans and fallback. Live Gemini checks used a delivered order. An active delay still needs live verification. |
+| Extras | Simulator, two-order routes, surge scheduling and rate limits have local coverage. The run below used the default single-zone workload. |
+
+### Isolated EC2 simulation
+
+On 25 December 2026 a second JVM on the EC2 host used a temporary SQLite database, loopback HTTP, two JVM processors and a 256 MiB heap limit. The simulator delivered 300 paid orders with 100 riders in 17.92 seconds. Each order recorded one assignment and one delivery. The existing service reported active after the run.
+
+READY to RIDER_ASSIGNED took 7.890 s at p50, 8.627 s at p95 and 9.039 s maximum. The simulator places all orders before collecting offers, so these intervals include client waiting. This run excludes public HTTPS latency. The competition simulator may behave differently.
+
+To reproduce from the repository root on Linux with Java 21, Maven and Python 3, run the following commands. The runner uses temporary credentials and removes its test database on normal exit.
+
+```sh
+mvn package
+nice -n 10 python3 -u tomato-load.py target/tomato-1.0.jar
+```
+
 ## Run locally
 
 ### Windows PowerShell
