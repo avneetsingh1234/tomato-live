@@ -12,8 +12,8 @@ Spring Boot 3.5.7 • Java 21 • Spring Security • SQLite WAL + R*Tree • Se
 | M3–M4 | SQLite R*Tree, 60-second offline cutoff, queued dispatch and 30-second offers. Tests cover parallel reservations, acceptance races and recovery. |
 | M5 | Customer SSE tracking. A manual run showed the rider returning online, ETA falling from 80 to 14 seconds and the stream closing after delivery. |
 | M6 | Signed mock payments. Tests cover forgery, replay and payment gating. |
-| M7 | Read-only support tools with validated model plans and fallback. Live Gemini checks used a delivered order. An active delay still needs live verification. |
-| Extras | Simulator, two-order routes, surge scheduling and rate limits have local coverage. The run below used the default single-zone workload. |
+| M7 | Read-only support tools with validated model plans and fallback. Live Gemini checks covered a delivered order and an accepted order before and after the preparation threshold. |
+| Extras | The EC2 checks below cover the simulator, two-order routes, surge scheduling and rate limits. |
 
 ### Isolated EC2 simulation
 
@@ -27,6 +27,16 @@ To reproduce from the repository root on Linux with Java 21, Maven and Python 3,
 mvn package
 nice -n 10 python3 -u tomato-load.py target/tomato-1.0.jar
 ```
+
+### EC2 feature checks on 26 December 2026
+
+Each test ran the deployed JAR in a separate JVM with loopback HTTP, synthetic actors and a temporary database. The public service kept its own configuration.
+
+| Scenario | Observed result |
+|---|---|
+| Two compatible orders, one capacity-two rider | Two pickups followed by two deliveries. Maximum extra distance was 22 m. The route was empty afterward. |
+| Two zones, one available slot | With both jobs released together, the newer order in the zone without a rider received the first offer. The older local order followed. Both were delivered. |
+| Rider location limit set to 10 per minute for this test | Ten pings succeeded. The next received HTTP 429 with a six-second Retry-After. A retry succeeded with HTTP 200. |
 
 ## Run locally
 
@@ -203,4 +213,8 @@ The application maps the question to a fixed status or delay prompt. Gemini requ
 
 The tested server used `SUPPORT_AI_MODEL=gemini-3.5-flash-lite`, `SUPPORT_AI_TIMEOUT_MS=8000` and `SUPPORT_AI_URL=https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`. Keep `SUPPORT_AI_KEY` in private server configuration. Use synthetic orders because tool outputs may reach the provider. A missing key, timeout or invalid plan can produce a grounded fallback.
 
-To repeat, import [the support checks](postman/Gemini.postman_collection.json) and select the demo environment with a delivered order and its customer's valid token. Run once with a 2 second delay. Each request may consume multiple provider calls. The checks require an accepted model plan and allow optional tool choices to vary. Codex prepared the checks and this summary from the recorded Postman results.
+On 26 December, the same paid order stayed ACCEPTED while the customer asked “Why is my order late?” twice through the public API. Before 15 minutes the service reported PREPARING and NO_DELAY. After more than 15 minutes it reported LONG_PREPARATION and PREPARATION_DELAY. Both responses used llm mode and listed all five model tools. Neither attributed the wait to an unverified cause.
+
+To reproduce, run lifecycle steps 01–07 and retain the environment values. In a separate customer request, POST the question and order_id to /api/support/ask before and after the threshold. Keep the order ACCEPTED until both checks finish. Then run 08–18. Step 18 checks for a completed delivery.
+
+To repeat the delivered-order checks, import [the support checks](postman/Gemini.postman_collection.json) and select the demo environment with a delivered order and its customer's valid token. Run once with a 2 second delay. Each request may consume multiple provider calls. The checks require an accepted model plan and allow optional tool choices to vary. Codex prepared the checks and this summary from the recorded Postman results.
